@@ -1,0 +1,1411 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#07090d" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f131a'/%3E%3Cpath d='M32 14v18' stroke='%2322d37c' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M43.3 20.7a16 16 0 1 1-22.6 0' fill='none' stroke='%2322d37c' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <title>HP Remote</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #07090d;
+      --surface: #0f131a;
+      --surface-2: #151b24;
+      --surface-hover: #1a222e;
+      --border: rgba(255, 255, 255, 0.07);
+      --border-strong: rgba(255, 255, 255, 0.13);
+      --text: #f3f6fb;
+      --text-secondary: #8b95a7;
+      --text-muted: #5a6475;
+
+      --accent-green: #22d37c;
+      --accent-green-soft: rgba(34, 211, 124, 0.12);
+      --accent-green-glow: rgba(34, 211, 124, 0.28);
+
+      --accent-red: #ff5463;
+      --accent-red-soft: rgba(255, 84, 99, 0.12);
+      --accent-red-glow: rgba(255, 84, 99, 0.24);
+
+      --accent-amber: #f5a524;
+      --accent-amber-soft: rgba(245, 165, 36, 0.12);
+      --accent-amber-glow: rgba(245, 165, 36, 0.28);
+
+      --accent-blue: #4ea1ff;
+      --radius-xl: 28px;
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      display: flex;
+      justify-content: center;
+      padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
+      position: relative;
+      overflow-x: hidden;
+    }
+
+    /* Ambient top glow reacting to device state */
+    .ambient {
+      position: fixed;
+      top: -160px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 520px;
+      height: 360px;
+      border-radius: 50%;
+      filter: blur(110px);
+      opacity: 0.24;
+      pointer-events: none;
+      transition: background 0.8s var(--ease-out), opacity 0.8s var(--ease-out);
+      background: var(--accent-red);
+      z-index: 0;
+    }
+    body[data-state="online"] .ambient {
+      background: var(--accent-green);
+      opacity: 0.22;
+    }
+    body[data-state="pending"] .ambient {
+      background: var(--accent-amber);
+      opacity: 0.26;
+    }
+
+    .app {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 396px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Top Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 2px 6px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: linear-gradient(145deg, #1b222e, #10141c);
+      border: 1px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      color: var(--text);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    .brand-text h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .brand-text span {
+      display: block;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .mode-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    .mode-pill-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent-blue);
+    }
+    .mode-pill.live {
+      color: #6df0b0;
+      border-color: rgba(34, 211, 124, 0.28);
+    }
+    .mode-pill.live .mode-pill-dot {
+      background: var(--accent-green);
+      box-shadow: 0 0 8px var(--accent-green);
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: all 0.2s var(--ease-out);
+    }
+    .icon-btn:hover {
+      color: var(--text);
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+    }
+    .icon-btn:active {
+      transform: scale(0.93);
+    }
+
+    /* Hero Device Card */
+    .hero-card {
+      background: linear-gradient(180deg, rgba(22, 28, 38, 0.88) 0%, rgba(13, 17, 24, 0.94) 100%);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      padding: 26px 22px 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+      backdrop-filter: blur(20px);
+    }
+
+    .hero-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 20%;
+      right: 20%;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.18), transparent);
+      transition: background 0.5s ease;
+    }
+    body[data-state="online"] .hero-card::before {
+      background: linear-gradient(90deg, transparent, rgba(34, 211, 124, 0.55), transparent);
+    }
+    body[data-state="pending"] .hero-card::before {
+      background: linear-gradient(90deg, transparent, rgba(245, 165, 36, 0.55), transparent);
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 13px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--accent-red-soft);
+      color: #ff8b96;
+      border: 1px solid rgba(255, 84, 99, 0.22);
+      transition: all 0.35s var(--ease-out);
+      margin-bottom: 24px;
+    }
+
+    .status-badge .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent-red);
+      box-shadow: 0 0 10px var(--accent-red);
+      transition: all 0.35s ease;
+    }
+
+    body[data-state="online"] .status-badge {
+      background: var(--accent-green-soft);
+      color: #6df0b0;
+      border-color: rgba(34, 211, 124, 0.24);
+    }
+    body[data-state="online"] .status-badge .dot {
+      background: var(--accent-green);
+      box-shadow: 0 0 10px var(--accent-green);
+      animation: softPulse 2.4s infinite ease-in-out;
+    }
+
+    body[data-state="pending"] .status-badge {
+      background: var(--accent-amber-soft);
+      color: #ffd07a;
+      border-color: rgba(245, 165, 36, 0.26);
+    }
+    body[data-state="pending"] .status-badge .dot {
+      background: var(--accent-amber);
+      box-shadow: 0 0 10px var(--accent-amber);
+      animation: softPulse 0.9s infinite ease-in-out;
+    }
+
+    @keyframes softPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.75); }
+    }
+
+    .power-stage {
+      position: relative;
+      width: 158px;
+      height: 158px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 22px;
+    }
+
+    .power-ring-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+      pointer-events: none;
+    }
+
+    .power-ring-track {
+      fill: none;
+      stroke: rgba(255, 255, 255, 0.05);
+      stroke-width: 2.5;
+    }
+
+    .power-ring-progress {
+      fill: none;
+      stroke: var(--accent-red);
+      stroke-width: 2.5;
+      stroke-linecap: round;
+      stroke-dasharray: 465;
+      stroke-dashoffset: 0;
+      transition: stroke-dashoffset 1s linear, stroke 0.45s ease;
+      opacity: 0.65;
+    }
+    body[data-state="online"] .power-ring-progress {
+      stroke: var(--accent-green);
+      opacity: 0.85;
+    }
+    body[data-state="pending"] .power-ring-progress {
+      stroke: var(--accent-amber);
+      opacity: 0.9;
+    }
+
+    .power-halo {
+      position: absolute;
+      inset: 14px;
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--accent-red-glow) 0%, transparent 70%);
+      opacity: 0.35;
+      transition: all 0.55s var(--ease-out);
+      pointer-events: none;
+    }
+    body[data-state="online"] .power-halo {
+      background: radial-gradient(circle, var(--accent-green-glow) 0%, transparent 70%);
+      opacity: 0.7;
+    }
+    body[data-state="pending"] .power-halo {
+      background: radial-gradient(circle, var(--accent-amber-glow) 0%, transparent 70%);
+      opacity: 0.85;
+      animation: haloBreath 1.4s infinite ease-in-out;
+    }
+
+    @keyframes haloBreath {
+      0%, 100% { transform: scale(0.95); opacity: 0.55; }
+      50% { transform: scale(1.1); opacity: 0.95; }
+    }
+
+    .power-btn {
+      position: relative;
+      width: 118px;
+      height: 118px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      background: radial-gradient(120% 120% at 30% 20%, #202836 0%, #10141b 70%, #0b0e13 100%);
+      color: #c5cedd;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      box-shadow:
+        0 18px 34px rgba(0, 0, 0, 0.6),
+        inset 0 1px 1px rgba(255, 255, 255, 0.12),
+        inset 0 -8px 18px rgba(0, 0, 0, 0.45);
+      transition: transform 0.18s var(--ease-out), color 0.35s ease, border-color 0.35s ease, box-shadow 0.35s ease;
+    }
+
+    .power-btn:active {
+      transform: scale(0.94);
+    }
+
+    body[data-state="online"] .power-btn {
+      color: var(--accent-green);
+      border-color: rgba(34, 211, 124, 0.32);
+      box-shadow:
+        0 18px 36px rgba(0, 0, 0, 0.55),
+        0 0 28px rgba(34, 211, 124, 0.14),
+        inset 0 1px 1px rgba(34, 211, 124, 0.2),
+        inset 0 -8px 18px rgba(0, 0, 0, 0.45);
+    }
+
+    body[data-state="pending"] .power-btn {
+      color: var(--accent-amber);
+      border-color: rgba(245, 165, 36, 0.34);
+    }
+
+    .power-btn svg {
+      width: 42px;
+      height: 42px;
+      stroke-width: 2;
+      filter: drop-shadow(0 0 10px currentColor);
+      transition: filter 0.35s ease;
+    }
+    body[data-state="offline"] .power-btn svg {
+      filter: none;
+    }
+
+    .hero-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+
+    .hero-sub {
+      margin: 5px 0 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+      text-align: center;
+      min-height: 18px;
+    }
+
+    .specs-grid {
+      width: 100%;
+      margin-top: 22px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .spec-item {
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.045);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      cursor: pointer;
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+    .spec-item:hover {
+      background: rgba(255, 255, 255, 0.045);
+      border-color: var(--border-strong);
+    }
+
+    .spec-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .spec-val {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 12px;
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .ctrl-btn {
+      position: relative;
+      height: 58px;
+      border-radius: 18px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      cursor: pointer;
+      transition: all 0.2s var(--ease-out);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+    .ctrl-btn:active {
+      transform: scale(0.96);
+    }
+
+    .ctrl-btn .icon-wrap {
+      width: 30px;
+      height: 30px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      transition: all 0.2s ease;
+    }
+
+    .ctrl-btn.wake .icon-wrap {
+      background: var(--accent-green-soft);
+      color: var(--accent-green);
+    }
+    .ctrl-btn.wake:hover {
+      border-color: rgba(34, 211, 124, 0.35);
+      background: linear-gradient(180deg, rgba(34, 211, 124, 0.1), var(--surface));
+    }
+
+    .ctrl-btn.shutdown .icon-wrap {
+      background: var(--accent-red-soft);
+      color: var(--accent-red);
+    }
+    .ctrl-btn.shutdown:hover {
+      border-color: rgba(255, 84, 99, 0.35);
+      background: linear-gradient(180deg, rgba(255, 84, 99, 0.1), var(--surface));
+    }
+
+    .ctrl-btn.refresh {
+      grid-column: span 2;
+      height: 46px;
+      border-radius: 14px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      gap: 8px;
+      box-shadow: none;
+    }
+    .ctrl-btn.refresh:hover {
+      color: var(--text);
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+    }
+    .ctrl-btn.refresh svg.spin {
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .activity-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+    }
+
+    .activity-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .activity-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+    }
+
+    .clear-btn {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 2px 4px;
+      transition: color 0.15s ease;
+    }
+    .clear-btn:hover {
+      color: var(--text-secondary);
+    }
+
+    .log-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 156px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .log-list::-webkit-scrollbar {
+      width: 3px;
+    }
+    .log-list::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 3px;
+    }
+
+    .log-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      color: #c5cedd;
+      animation: fadeSlide 0.25s var(--ease-out);
+    }
+
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .log-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .log-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: var(--text-muted);
+    }
+    .log-dot.ok { background: var(--accent-green); }
+    .log-dot.err { background: var(--accent-red); }
+    .log-dot.info { background: var(--accent-amber); }
+
+    .log-msg {
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+
+    .log-time {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 11px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 5, 8, 0.72);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 16px;
+      z-index: 40;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s var(--ease-out);
+    }
+    .backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .sheet {
+      width: 100%;
+      max-width: 396px;
+      background: #11161f;
+      border: 1px solid var(--border-strong);
+      border-radius: 24px;
+      padding: 14px 20px 20px;
+      box-shadow: 0 -10px 45px rgba(0, 0, 0, 0.55);
+      transform: translateY(24px);
+      transition: transform 0.3s var(--ease-out);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .backdrop.open .sheet {
+      transform: translateY(0);
+    }
+
+    .sheet-handle {
+      width: 36px;
+      height: 4px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.14);
+      margin: 0 auto 4px;
+    }
+
+    .sheet h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+
+    .sheet p {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field label {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .field input {
+      width: 100%;
+      height: 44px;
+      padding: 0 13px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      background: #0a0e14;
+      color: var(--text);
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .field input:focus {
+      border-color: var(--accent-blue);
+      box-shadow: 0 0 0 3px rgba(78, 161, 255, 0.14);
+    }
+
+    .sheet-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 4px;
+    }
+
+    .sheet-btn {
+      height: 44px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .sheet-btn:active { transform: scale(0.97); }
+    .sheet-btn.primary {
+      background: var(--accent-green);
+      border-color: var(--accent-green);
+      color: #041d11;
+    }
+    .sheet-btn.danger {
+      background: var(--accent-red);
+      border-color: var(--accent-red);
+      color: #240609;
+    }
+
+    .toast {
+      position: fixed;
+      top: max(16px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%) translateY(-80px);
+      background: rgba(20, 26, 36, 0.94);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 500;
+      backdrop-filter: blur(12px);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      z-index: 60;
+      opacity: 0;
+      transition: all 0.3s var(--ease-out);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body data-state="offline">
+  <div class="ambient"></div>
+  <div class="toast" id="toast">Скопировано</div>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="12" rx="2" />
+            <path d="M2 20h20" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>HP Pavilion 16</h1>
+          <span>Удалённое питание</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="mode-pill" id="modePill">
+          <span class="mode-pill-dot"></span>
+          <span id="modeText">Демо</span>
+        </div>
+        <button class="icon-btn" id="settingsBtn" aria-label="Настройки">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="21" x2="4" y2="14" />
+            <line x1="4" y1="10" x2="4" y2="3" />
+            <line x1="12" y1="21" x2="12" y2="12" />
+            <line x1="12" y1="8" x2="12" y2="3" />
+            <line x1="20" y1="21" x2="20" y2="16" />
+            <line x1="20" y1="12" x2="20" y2="3" />
+            <line x1="1" y1="14" x2="7" y2="14" />
+            <line x1="9" y1="8" x2="15" y2="8" />
+            <line x1="17" y1="16" x2="23" y2="16" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="hero-card">
+      <div class="status-badge">
+        <span class="dot"></span>
+        <span id="badgeText">Не в сети</span>
+      </div>
+
+      <div class="power-stage">
+        <div class="power-halo"></div>
+        <svg class="power-ring-svg" viewBox="0 0 158 158" aria-hidden="true">
+          <circle class="power-ring-track" cx="79" cy="79" r="74" />
+          <circle class="power-ring-progress" id="pollRing" cx="79" cy="79" r="74" />
+        </svg>
+        <button class="power-btn" id="mainPowerBtn" aria-label="Питание">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v10" />
+            <path d="M18.36 6.64a9 9 0 1 1-12.72 0" />
+          </svg>
+        </button>
+      </div>
+
+      <h2 class="hero-title" id="statusTitle">Выключен</h2>
+      <p class="hero-sub" id="statusMeta">Готов к запуску по Wake-on-LAN</p>
+
+      <div class="specs-grid">
+        <div class="spec-item" data-copy="6C:02:E0:99:62:E6">
+          <div class="spec-label">
+            <span>MAC-адрес</span>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+          </div>
+          <div class="spec-val">6C:02:E0:99:62:E6</div>
+        </div>
+        <div class="spec-item" data-copy="192.168.0.85">
+          <div class="spec-label">
+            <span>Локальный IP</span>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M2 12h20" />
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+            </svg>
+          </div>
+          <div class="spec-val">192.168.0.85</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="controls">
+      <button class="ctrl-btn wake" id="wakeBtn">
+        <span class="icon-wrap">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+          </svg>
+        </span>
+        <span>Включить</span>
+      </button>
+
+      <button class="ctrl-btn shutdown" id="offBtn">
+        <span class="icon-wrap">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v10" />
+            <path d="M18.36 6.64a9 9 0 1 1-12.72 0" />
+          </svg>
+        </span>
+        <span>Выключить</span>
+      </button>
+
+      <button class="ctrl-btn refresh" id="statusBtn">
+        <svg id="refreshIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+          <polyline points="21 3 21 9 15 9" />
+        </svg>
+        <span id="statusBtnText">Проверить статус</span>
+      </button>
+    </section>
+
+    <section class="activity-card">
+      <div class="activity-head">
+        <span class="activity-title">Журнал событий</span>
+        <button class="clear-btn" id="clearLogBtn">Очистить</button>
+      </div>
+      <div class="log-list" id="logList"></div>
+    </section>
+  </div>
+
+  <!-- Settings Bottom Sheet (ntfy.sh) -->
+  <div class="backdrop" id="settingsModal">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <h2>Каналы ntfy.sh</h2>
+      <p>Работает напрямую из браузера по Wi-Fi и 4G/5G. Если поля пустые — включается демо-режим.</p>
+      <div class="field">
+        <label for="cmdTopicInput">CMD_TOPIC (канал команд)</label>
+        <input id="cmdTopicInput" type="text" placeholder="hp-cmd-..." autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="statusTopicInput">STATUS_TOPIC (канал статусов)</label>
+        <input id="statusTopicInput" type="text" placeholder="hp-status-..." autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="secretKeyInput">SECRET_KEY (секретный ключ)</label>
+        <input id="secretKeyInput" type="password" placeholder="Введите секретный ключ" autocomplete="off" />
+      </div>
+      <div class="sheet-actions">
+        <button class="sheet-btn" id="cancelSettingsBtn">Отмена</button>
+        <button class="sheet-btn primary" id="saveSettingsBtn">Сохранить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shutdown Confirmation Sheet -->
+  <div class="backdrop" id="confirmModal">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <h2>Выключить ноутбук?</h2>
+      <p>Будет выполнено штатное завершение работы Windows (<code>shutdown /s /t 3</code>). Включить обратно можно кнопкой Wake-on-LAN.</p>
+      <div class="sheet-actions">
+        <button class="sheet-btn" id="cancelOffBtn">Отмена</button>
+        <button class="sheet-btn danger" id="confirmOffBtn">Выключить</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const NTFY_BASE = "https://ntfy.sh";
+    const DEFAULT_CFG = {"cmd_topic": "", "status_topic": "", "secret_key": ""};
+    const ONLINE_WINDOW_SEC = 30;
+    const PING_CHECK_ATTEMPTS = 3;
+    const PING_CHECK_DELAY_MS = 1500;
+    const WAKE_POLL_INTERVAL_MS = 5000;
+    const WAKE_POLL_TOTAL_MS = 60000;
+    const RING_CIRCUMFERENCE = 2 * Math.PI * 74;
+
+    const body = document.body;
+    const badgeText = document.getElementById("badgeText");
+    const statusTitle = document.getElementById("statusTitle");
+    const statusMeta = document.getElementById("statusMeta");
+    const statusBtnText = document.getElementById("statusBtnText");
+    const refreshIcon = document.getElementById("refreshIcon");
+    const pollRing = document.getElementById("pollRing");
+    const modePill = document.getElementById("modePill");
+    const modeText = document.getElementById("modeText");
+    const logList = document.getElementById("logList");
+    const toast = document.getElementById("toast");
+
+    const settingsModal = document.getElementById("settingsModal");
+    const confirmModal = document.getElementById("confirmModal");
+    const cmdTopicInput = document.getElementById("cmdTopicInput");
+    const statusTopicInput = document.getElementById("statusTopicInput");
+    const secretKeyInput = document.getElementById("secretKeyInput");
+
+    pollRing.style.strokeDasharray = RING_CIRCUMFERENCE;
+
+    let isOnline = false;
+    let isBusy = false;
+    let isChecking = false;
+    let wakeWaitToken = 0;
+    let toastTimer = null;
+    const seenEventIds = new Set();
+
+    function safeStorageGet(key) {
+      try {
+        return localStorage.getItem(key);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function safeStorageSet(key, value) {
+      try {
+        localStorage.setItem(key, value);
+      } catch (_) {
+        // Storage blocked (e.g., restricted HTML viewer)
+      }
+    }
+
+    let config = {
+      cmdTopic: safeStorageGet("hp_cmd_topic") || DEFAULT_CFG.cmd_topic,
+      statusTopic: safeStorageGet("hp_status_topic") || DEFAULT_CFG.status_topic,
+      secretKey: safeStorageGet("hp_secret_key") || DEFAULT_CFG.secret_key
+    };
+
+    function importConfigFromHash() {
+      const rawHash = (window.location.hash || "").replace(/^#/, "");
+      if (!rawHash) return false;
+      const params = new URLSearchParams(rawHash);
+      const cmd = (params.get("cmd") || "").trim();
+      const status = (params.get("status") || "").trim();
+      const key = (params.get("key") || "").trim();
+      if (!cmd || !status || !key) return false;
+
+      config.cmdTopic = cmd;
+      config.statusTopic = status;
+      config.secretKey = key;
+      safeStorageSet("hp_cmd_topic", cmd);
+      safeStorageSet("hp_status_topic", status);
+      safeStorageSet("hp_secret_key", key);
+      try {
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+      } catch (_) {}
+      return true;
+    }
+
+    const importedFromHash = importConfigFromHash();
+
+    function formatFetchError(err) {
+      if (err && err.status === 429) return err.message;
+      const msg = (err && err.message) ? String(err.message) : String(err || "");
+      if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+        return "Нет связи с ntfy.sh (проверь VPN/интернет или открой файл не из Telegram)";
+      }
+      return msg || "Неизвестная ошибка";
+    }
+
+    function isConfigured() {
+      return Boolean(config.cmdTopic && config.statusTopic && config.secretKey);
+    }
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove("show"), 2000);
+    }
+
+    function nowTime(unixSec) {
+      const d = unixSec ? new Date(unixSec * 1000) : new Date();
+      return d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+
+    function addLog(text, type = "info", unixSec = null) {
+      const item = document.createElement("div");
+      item.className = "log-item";
+      item.innerHTML = `
+        <div class="log-left">
+          <span class="log-dot ${type}"></span>
+          <span class="log-msg"></span>
+        </div>
+        <span class="log-time">${nowTime(unixSec)}</span>
+      `;
+      item.querySelector(".log-msg").textContent = text;
+      logList.prepend(item);
+      while (logList.children.length > 25) logList.lastChild.remove();
+    }
+
+    function updateMode() {
+      if (isConfigured()) {
+        modePill.classList.add("live");
+        modeText.textContent = "ntfy";
+      } else {
+        modePill.classList.remove("live");
+        modeText.textContent = "Демо";
+      }
+    }
+
+    function setState(state, title, meta) {
+      body.dataset.state = state;
+      statusTitle.textContent = title;
+      statusMeta.textContent = meta;
+      if (state === "online") {
+        isOnline = true;
+        badgeText.textContent = "В сети";
+      } else if (state === "pending") {
+        badgeText.textContent = "Выполняется";
+      } else {
+        isOnline = false;
+        badgeText.textContent = "Не в сети";
+      }
+    }
+
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function setRingProgress(fraction) {
+      const clamped = Math.max(0, Math.min(1, fraction));
+      pollRing.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - clamped);
+    }
+
+    function cancelWakeWait() {
+      wakeWaitToken += 1;
+    }
+
+    function setStatusButtonLabel(text) {
+      statusBtnText.textContent = text;
+    }
+
+    function formatHttpError(status) {
+      if (status === 429) {
+        return "Лимит запросов ntfy.sh (HTTP 429). Подождите немного и повторите.";
+      }
+      return `HTTP ${status}`;
+    }
+
+    async function fetchStatusOnce(since = "30s") {
+      const res = await fetch(
+        `${NTFY_BASE}/${encodeURIComponent(config.statusTopic)}/json?poll=1&since=${encodeURIComponent(since)}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) {
+        const err = new Error(formatHttpError(res.status));
+        err.status = res.status;
+        throw err;
+      }
+      const text = await res.text();
+      const nowSec = Math.floor(Date.now() / 1000);
+      let online = false;
+      let lastPcTime = 0;
+
+      for (const line of text.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        let obj;
+        try { obj = JSON.parse(trimmed); } catch (_) { continue; }
+        if (obj.event !== "message") continue;
+
+        const msg = (obj.message || "").trim();
+        const t = Number(obj.time || 0);
+        const id = obj.id || `${t}:${msg}`;
+
+        if (msg === "pc_online") {
+          if (t >= nowSec - ONLINE_WINDOW_SEC) {
+            online = true;
+            if (t > lastPcTime) lastPcTime = t;
+          }
+        } else if (msg === "wol_sent" && !seenEventIds.has(id)) {
+          seenEventIds.add(id);
+          addLog("ESP32: отправлен Magic Packet (wol_sent)", "ok", t);
+        } else if (msg === "esp32_online" && !seenEventIds.has(id)) {
+          seenEventIds.add(id);
+          addLog("ESP32-C3 в сети (esp32_online)", "ok", t);
+        } else if (msg.startsWith("esp32_online |") && !seenEventIds.has(id)) {
+          seenEventIds.add(id);
+          addLog(msg.replace("esp32_online | ", "ESP32: "), "ok", t);
+        } else if (msg === "pc_shutting_down" && !seenEventIds.has(id)) {
+          seenEventIds.add(id);
+          addLog("ПК принял команду выключения", "info", t);
+        }
+      }
+
+      return { online, lastPcTime, nowSec };
+    }
+
+    async function waitForWakeOnline() {
+      const token = ++wakeWaitToken;
+      const maxAttempts = Math.ceil(WAKE_POLL_TOTAL_MS / WAKE_POLL_INTERVAL_MS);
+      setRingProgress(0);
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        await sleep(WAKE_POLL_INTERVAL_MS);
+        if (token !== wakeWaitToken) return;
+
+        setRingProgress(attempt / maxAttempts);
+        setStatusButtonLabel(`Ожидание загрузки (${attempt * (WAKE_POLL_INTERVAL_MS / 1000)} сек)...`);
+
+        try {
+          const result = await fetchStatusOnce("30s");
+          if (token !== wakeWaitToken) return;
+          if (result.online) {
+            const ago = Math.max(0, result.nowSec - result.lastPcTime);
+            setState("online", "В сети", `Последний сигнал: ${ago} сек назад`);
+            addLog("Ноутбук вышел в сеть", "ok");
+            showToast("Ноутбук в сети");
+            setRingProgress(1);
+            setStatusButtonLabel("Проверить статус");
+            return;
+          }
+        } catch (err) {
+          if (token !== wakeWaitToken) return;
+          addLog(`Ошибка ожидания: ${formatFetchError(err)}`, "err");
+          if (err.status === 429) {
+            showToast("HTTP 429: лимит запросов ntfy.sh");
+            setRingProgress(1);
+            setStatusButtonLabel("Проверить статус");
+            return;
+          }
+        }
+      }
+
+      if (token === wakeWaitToken) {
+        setState("offline", "Выключен", "ПК не ответил за 60 сек. Нажмите «Проверить статус».");
+        addLog("Таймаут ожидания запуска ПК (60 сек)", "info");
+        setRingProgress(1);
+        setStatusButtonLabel("Проверить статус");
+      }
+    }
+
+    async function sendAction(action, silent = false) {
+      if (action === "status") {
+        if (isChecking || isBusy) return;
+      } else if (isBusy) {
+        return;
+      }
+
+      if (!isConfigured()) {
+        if (action === "wake") {
+          if (isOnline) { showToast("Ноутбук уже в сети"); return; }
+          isBusy = true;
+          setState("pending", "Запускается", "Демо: отправка Magic Packet на 6C:02:E0:99:62:E6");
+          addLog("Демо: отправлен пакет Wake-on-LAN", "info");
+          setTimeout(() => {
+            setState("online", "В сети", "Демо: Windows запущена");
+            addLog("Демо: ноутбук в сети", "ok");
+            showToast("Ноутбук в сети");
+            isBusy = false;
+          }, 1600);
+        } else if (action === "shutdown") {
+          isBusy = true;
+          setState("pending", "Выключается", "Демо: команда завершения работы");
+          addLog("Демо: отправлена команда выключения", "info");
+          setTimeout(() => {
+            setState("offline", "Выключен", "Готов к запуску по Wake-on-LAN");
+            addLog("Демо: ноутбук выключен", "ok");
+            showToast("Ноутбук выключен");
+            isBusy = false;
+          }, 1400);
+        } else {
+          if (!silent) showToast("Заполни каналы в настройках");
+          setStatusButtonLabel("Проверить статус");
+          setRingProgress(1);
+        }
+        return;
+      }
+
+      if (action === "wake" || action === "shutdown") {
+        cancelWakeWait();
+        try {
+          isBusy = true;
+          setState(
+            "pending",
+            action === "wake" ? "Запускается" : "Выключается",
+            action === "wake" ? "Отправка команды на ESP32-C3..." : "Отправка команды выключения..."
+          );
+          const payload = `${action}:${config.secretKey}`;
+          const res = await fetch(`${NTFY_BASE}/${encodeURIComponent(config.cmdTopic)}`, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain" },
+            body: payload
+          });
+          if (!res.ok) {
+            const err = new Error(formatHttpError(res.status));
+            err.status = res.status;
+            throw err;
+          }
+
+          if (action === "wake") {
+            addLog("Команда включения отправлена (ESP32)", "ok");
+            statusMeta.textContent = "Ожидание Magic Packet и загрузки Windows...";
+            showToast("Сигнал включения отправлен");
+            isBusy = false;
+            waitForWakeOnline();
+            return;
+          } else {
+            addLog("Команда выключения отправлена", "info");
+            statusMeta.textContent = "Ноутбук завершит работу через ~3 сек";
+            showToast("Команда выключения отправлена");
+          }
+        } catch (err) {
+          const readable = formatFetchError(err);
+          setState(isOnline ? "online" : "offline", "Ошибка отправки", readable);
+          addLog(`Ошибка отправки: ${readable}`, "err");
+          showToast(err.status === 429 ? "HTTP 429: лимит запросов" : "Ошибка отправки");
+        } finally {
+          isBusy = false;
+        }
+        return;
+      }
+
+      // action === "status": POST ping:<SECRET_KEY>, then up to 3 GET checks (1.5s apart)
+      cancelWakeWait();
+      isChecking = true;
+      refreshIcon.classList.add("spin");
+      setStatusButtonLabel("Проверка статуса...");
+      setRingProgress(0.15);
+
+      try {
+        const pingRes = await fetch(`${NTFY_BASE}/${encodeURIComponent(config.cmdTopic)}`, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: `ping:${config.secretKey}`
+        });
+        if (!pingRes.ok) {
+          const err = new Error(formatHttpError(pingRes.status));
+          err.status = pingRes.status;
+          throw err;
+        }
+        if (!silent) addLog("Отправлен запрос статуса (ping)", "info");
+
+        let found = null;
+        for (let attempt = 1; attempt <= PING_CHECK_ATTEMPTS; attempt += 1) {
+          await sleep(PING_CHECK_DELAY_MS);
+          setRingProgress(0.15 + (attempt / PING_CHECK_ATTEMPTS) * 0.85);
+          const result = await fetchStatusOnce("30s");
+          if (result.online) {
+            found = result;
+            break;
+          }
+        }
+
+        const wasOnline = isOnline;
+        if (found) {
+          const ago = Math.max(0, found.nowSec - found.lastPcTime);
+          setState("online", "В сети", `Последний сигнал: ${ago} сек назад`);
+          if (!wasOnline) addLog("Ноутбук в сети", "ok");
+        } else {
+          setState("offline", "Выключен", "Готов к запуску по Wake-on-LAN");
+          if (wasOnline) addLog("Ноутбук выключен", "info");
+        }
+        if (!silent) {
+          showToast(found ? "Ноутбук в сети" : "Ноутбук выключен");
+        }
+      } catch (err) {
+        addLog(`Ошибка проверки: ${formatFetchError(err)}`, "err");
+        if (!silent || err.status === 429) {
+          showToast(err.status === 429 ? "HTTP 429: лимит запросов ntfy.sh" : "Нет связи с ntfy.sh");
+        }
+      } finally {
+        isChecking = false;
+        refreshIcon.classList.remove("spin");
+        setRingProgress(1);
+        setStatusButtonLabel("Проверить статус");
+      }
+    }
+
+    document.getElementById("mainPowerBtn").addEventListener("click", () => {
+      if (isOnline) confirmModal.classList.add("open");
+      else sendAction("wake");
+    });
+
+    document.getElementById("wakeBtn").addEventListener("click", () => sendAction("wake"));
+    document.getElementById("offBtn").addEventListener("click", () => confirmModal.classList.add("open"));
+    document.getElementById("statusBtn").addEventListener("click", () => sendAction("status", false));
+
+    document.getElementById("cancelOffBtn").addEventListener("click", () => confirmModal.classList.remove("open"));
+    document.getElementById("confirmOffBtn").addEventListener("click", () => {
+      confirmModal.classList.remove("open");
+      sendAction("shutdown");
+    });
+
+    document.getElementById("settingsBtn").addEventListener("click", () => {
+      cmdTopicInput.value = config.cmdTopic;
+      statusTopicInput.value = config.statusTopic;
+      secretKeyInput.value = config.secretKey;
+      settingsModal.classList.add("open");
+    });
+    document.getElementById("cancelSettingsBtn").addEventListener("click", () => settingsModal.classList.remove("open"));
+    document.getElementById("saveSettingsBtn").addEventListener("click", () => {
+      config.cmdTopic = cmdTopicInput.value.trim();
+      config.statusTopic = statusTopicInput.value.trim();
+      config.secretKey = secretKeyInput.value.trim();
+      safeStorageSet("hp_cmd_topic", config.cmdTopic);
+      safeStorageSet("hp_status_topic", config.statusTopic);
+      safeStorageSet("hp_secret_key", config.secretKey);
+      settingsModal.classList.remove("open");
+      updateMode();
+      addLog(isConfigured() ? "Каналы ntfy сохранены" : "Включён демо-режим", "ok");
+      showToast("Настройки сохранены");
+      sendAction("status", true);
+    });
+
+    [settingsModal, confirmModal].forEach((m) => {
+      m.addEventListener("click", (e) => {
+        if (e.target === m) m.classList.remove("open");
+      });
+    });
+
+    document.querySelectorAll("[data-copy]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const val = el.dataset.copy;
+        navigator.clipboard?.writeText(val).catch(() => {});
+        showToast(`Скопировано: ${val}`);
+      });
+    });
+
+    document.getElementById("clearLogBtn").addEventListener("click", () => {
+      logList.innerHTML = "";
+      addLog("Журнал очищен", "info");
+    });
+
+    // Init
+    updateMode();
+    setRingProgress(1);
+    setStatusButtonLabel("Проверить статус");
+    addLog(importedFromHash ? "Ключ и каналы подхвачены по ссылке" : "Интерфейс готов к работе", "ok");
+    if (isConfigured()) {
+      sendAction("status", true);
+    }
+  </script>
+</body>
+</html>
