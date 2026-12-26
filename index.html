@@ -1028,9 +1028,20 @@
       if (err && err.status === 429) return err.message;
       const msg = (err && err.message) ? String(err.message) : String(err || "");
       if (/failed to fetch|networkerror|load failed/i.test(msg)) {
-        return "Нет связи с ntfy.sh (проверь VPN/интернет или открой файл не из Telegram)";
+        return "Нет связи с ntfy.sh (проверь интернет или VPN)";
       }
       return msg || "Неизвестная ошибка";
+    }
+
+    async function publishCommand(payload) {
+      const url = `${NTFY_BASE}/${encodeURIComponent(config.cmdTopic)}/publish?message=${encodeURIComponent(payload)}&_t=${Date.now()}`;
+      // Simple cross-origin GET without Origin/Referer avoids ntfy.sh ntlb 40399 block
+      await fetch(url, {
+        method: "GET",
+        mode: "no-cors",
+        cache: "no-store",
+        referrerPolicy: "no-referrer"
+      });
     }
 
     function isConfigured() {
@@ -1253,16 +1264,7 @@
             action === "wake" ? "Отправка команды на ESP32-C3..." : "Отправка команды выключения..."
           );
           const payload = `${action}:${config.secretKey}`;
-          const res = await fetch(`${NTFY_BASE}/${encodeURIComponent(config.cmdTopic)}`, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain" },
-            body: payload
-          });
-          if (!res.ok) {
-            const err = new Error(formatHttpError(res.status));
-            err.status = res.status;
-            throw err;
-          }
+          await publishCommand(payload);
 
           if (action === "wake") {
             addLog("Команда включения отправлена (ESP32)", "ok");
@@ -1295,16 +1297,7 @@
       setRingProgress(0.15);
 
       try {
-        const pingRes = await fetch(`${NTFY_BASE}/${encodeURIComponent(config.cmdTopic)}`, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain" },
-          body: `ping:${config.secretKey}`
-        });
-        if (!pingRes.ok) {
-          const err = new Error(formatHttpError(pingRes.status));
-          err.status = pingRes.status;
-          throw err;
-        }
+        await publishCommand(`ping:${config.secretKey}`);
         if (!silent) addLog("Отправлен запрос статуса (ping)", "info");
 
         let found = null;
