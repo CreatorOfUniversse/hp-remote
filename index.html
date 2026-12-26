@@ -1034,14 +1034,37 @@
     }
 
     async function publishCommand(payload) {
-      const url = `${NTFY_BASE}/${encodeURIComponent(config.cmdTopic)}/publish?message=${encodeURIComponent(payload)}&_t=${Date.now()}`;
-      // Simple cross-origin GET without Origin/Referer avoids ntfy.sh ntlb 40399 block
-      await fetch(url, {
-        method: "GET",
-        mode: "no-cors",
-        cache: "no-store",
-        referrerPolicy: "no-referrer"
+      const canUseRelay = window.location.protocol === "http:" || window.location.protocol === "https:";
+      if (canUseRelay) {
+        const res = await fetch("/api/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ topic: config.cmdTopic, message: payload })
+        });
+        if (!res.ok) {
+          let detail = formatHttpError(res.status);
+          try {
+            const j = await res.json();
+            if (res.status !== 429 && j && j.error) detail = `HTTP ${res.status}: ${j.error}`;
+          } catch (_) {}
+          const err = new Error(detail);
+          err.status = res.status;
+          throw err;
+        }
+        return;
+      }
+
+      const res = await fetch(`${NTFY_BASE}/${encodeURIComponent(config.cmdTopic)}`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: payload
       });
+      if (!res.ok) {
+        const err = new Error(formatHttpError(res.status));
+        err.status = res.status;
+        throw err;
+      }
     }
 
     function isConfigured() {
@@ -1125,10 +1148,18 @@
     }
 
     async function fetchStatusOnce(since = "30s") {
-      const res = await fetch(
-        `${NTFY_BASE}/${encodeURIComponent(config.statusTopic)}/json?poll=1&since=${encodeURIComponent(since)}`,
-        { cache: "no-store" }
-      );
+      let res;
+      const directUrl = `${NTFY_BASE}/${encodeURIComponent(config.statusTopic)}/json?poll=1&since=${encodeURIComponent(since)}`;
+      const canUseRelay = window.location.protocol === "http:" || window.location.protocol === "https:";
+      try {
+        res = await fetch(directUrl, { cache: "no-store" });
+      } catch (directErr) {
+        if (!canUseRelay) throw directErr;
+        res = await fetch(
+          `/api/status?topic=${encodeURIComponent(config.statusTopic)}&since=${encodeURIComponent(since)}`,
+          { cache: "no-store" }
+        );
+      }
       if (!res.ok) {
         const err = new Error(formatHttpError(res.status));
         err.status = res.status;
