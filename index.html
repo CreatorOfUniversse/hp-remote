@@ -993,11 +993,10 @@
     const NTFY_BASE = "https://ntfy.sh";
     const DEFAULT_CFG = {"cmd_topic": "", "status_topic": "", "secret_key": ""};
     const ONLINE_WINDOW_SEC = 30;
-    const PING_CHECK_DELAYS_MS = [500, 800, 1200, 1500];
-    const WAKE_POLL_INTERVAL_MS = 2000;
-    const WAKE_POLL_TOTAL_MS = 60000;
-    const SHUTDOWN_POLL_INTERVAL_MS = 1200;
-    const SHUTDOWN_POLL_TOTAL_MS = 12000;
+    const PING_TIMEOUT_MS = 3500;
+    const SSE_RECONNECT_MS = 2500;
+    const WAKE_TIMEOUT_MS = 60000;
+    const SHUTDOWN_TIMEOUT_MS = 12000;
     const RING_CIRCUMFERENCE = 2 * Math.PI * 74;
 
     const body = document.body;
@@ -1023,7 +1022,16 @@
     let isOnline = false;
     let isBusy = false;
     let isChecking = false;
-    let wakeWaitToken = 0;
+    let statusSource = null;
+    let sseReconnectTimer = null;
+    let pingTimeoutTimer = null;
+    let wakeTimeoutTimer = null;
+    let shutdownTimeoutTimer = null;
+    let pendingPingStartedAtMs = 0;
+    let pendingPingSilent = true;
+    let activeWakeStartedAtMs = 0;
+    let activeShutdownStartedAtMs = 0;
+    let sseErrorLoggedAtMs = 0;
     let toastTimer = null;
     const seenEventIds = new Set();
 
@@ -1180,8 +1188,20 @@
       pollRing.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - clamped);
     }
 
+    function clearPendingTimers() {
+      clearTimeout(pingTimeoutTimer);
+      clearTimeout(wakeTimeoutTimer);
+      clearTimeout(shutdownTimeoutTimer);
+      pingTimeoutTimer = null;
+      wakeTimeoutTimer = null;
+      shutdownTimeoutTimer = null;
+      pendingPingStartedAtMs = 0;
+      activeWakeStartedAtMs = 0;
+      activeShutdownStartedAtMs = 0;
+    }
+
     function cancelWakeWait() {
-      wakeWaitToken += 1;
+      clearPendingTimers();
     }
 
     function setStatusButtonLabel(text) {
@@ -1195,161 +1215,124 @@
       return `HTTP ${status}`;
     }
 
-    async function fetchStatusOnce(since = "30s", minEventTimeSec = 0) {
-      let res;
-      const directUrl = `${NTFY_BASE}/${encodeURIComponent(config.statusTopic)}/json?poll=1&since=${encodeURIComponent(since)}`;
-      const canUseRelay = window.location.protocol === "http:" || window.location.protocol === "https:";
-      try {
-        res = await fetch(directUrl, { cache: "no-store" });
-      } catch (directErr) {
-        if (!canUseRelay) throw directErr;
-        res = await fetch(
-          `/api/status?topic=${encodeURIComponent(config.statusTopic)}&since=${encodeURIComponent(since)}`,
-          { cache: "no-store" }
-        );
+    function finishPingCheck(online, rttSec = null) {
+      if (!pendingPingStartedAtMs) return;
+      const silent = pendingPingSilent;
+      clearTimeout(pingTimeoutTimer);
+      pingTimeoutTimer = null;
+      pendingPingStartedAtMs = 0;
+      isChecking = false;
+      refreshIcon.classList.remove("spin");
+      setRingProgress(1);
+      setStatusButtonLabel("Проверить статус");
+
+      const wasOnline = isOnline;
+      if (online) {
+        const label = rttSec !== null ? `Ответ за ${rttSec} сек` : "В сети (SSE)";
+        setState("online", "В сети", label);
+        if (!wasOnline) addLog(rttSec !== null ? `Ноутбук в сети (${rttSec} сек)` : "Ноутбук в сети", "ok");
+      } else {
+        setState("offline", "Выключен", "Готов к запуску по Wake-on-LAN");
+        if (wasOnline) addLog("Ноутбук выключен", "info");
       }
-      if (!res.ok) {
-        const err = new Error(formatHttpError(res.status));
-        err.status = res.status;
-        throw err;
+      if (!silent) {
+        showToast(online ? "Ноутбук в сети" : "Ноутбук выключен");
       }
-      const text = await res.text();
+    }
+
+    function handleStatusEvent(obj) {
+      if (!obj || obj.event !== "message") return;
+      const msg = (obj.message || "").trim();
+      const t = Number(obj.time || 0);
+      const id = obj.id || `${t}:${msg}`;
       const nowSec = Math.floor(Date.now() / 1000);
-      let online = false;
-      let lastPcTime = 0;
-      let wolSent = false;
-      let shuttingDown = false;
+      const isFresh = t >= nowSec - ONLINE_WINDOW_SEC;
+      const isNewId = !seenEventIds.has(id);
+      if (isNewId) seenEventIds.add(id);
 
-      for (const line of text.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        let obj;
-        try { obj = JSON.parse(trimmed); } catch (_) { continue; }
-        if (obj.event !== "message") continue;
-
-        const msg = (obj.message || "").trim();
-        const t = Number(obj.time || 0);
-        const id = obj.id || `${t}:${msg}`;
-
-        if (msg === "pc_online") {
-          if (t >= nowSec - ONLINE_WINDOW_SEC && t >= minEventTimeSec) {
-            online = true;
-            if (t > lastPcTime) lastPcTime = t;
-          }
-        } else if (msg === "wol_sent") {
-          if (t >= minEventTimeSec) wolSent = true;
-          if (!seenEventIds.has(id)) {
-            seenEventIds.add(id);
-            addLog("ESP32: отправлен Magic Packet (wol_sent)", "ok", t);
-          }
-        } else if (msg === "esp32_online" && !seenEventIds.has(id)) {
-          seenEventIds.add(id);
-          addLog("ESP32-C3 в сети (esp32_online)", "ok", t);
-        } else if (msg.startsWith("esp32_online |") && !seenEventIds.has(id)) {
-          seenEventIds.add(id);
-          addLog(msg.replace("esp32_online | ", "ESP32: "), "ok", t);
-        } else if (msg === "pc_shutting_down") {
-          if (t >= minEventTimeSec) shuttingDown = true;
-          if (!seenEventIds.has(id)) {
-            seenEventIds.add(id);
-            addLog("ПК принял команду выключения", "info", t);
-          }
+      if (msg === "pc_online") {
+        if (pendingPingStartedAtMs && t >= Math.floor(pendingPingStartedAtMs / 1000) - 2) {
+          const rttSec = ((Date.now() - pendingPingStartedAtMs) / 1000).toFixed(2);
+          finishPingCheck(true, rttSec);
+        } else if (activeWakeStartedAtMs && t >= Math.floor(activeWakeStartedAtMs / 1000) - 2) {
+          const totalSec = Math.max(1, Math.round((Date.now() - activeWakeStartedAtMs) / 1000));
+          clearPendingTimers();
+          setState("online", "В сети", `Запустился за ${totalSec} сек`);
+          addLog(`Ноутбук вышел в сеть за ${totalSec} сек`, "ok", t);
+          showToast(`Ноутбук в сети (${totalSec} сек)`);
+          setRingProgress(1);
+          setStatusButtonLabel("Проверить статус");
+        } else if (isFresh && isNewId) {
+          const ago = Math.max(0, nowSec - t);
+          setState("online", "В сети", `Сигнал ${ago} сек назад`);
+          addLog("Ноутбук в сети (pc_online)", "ok", t);
         }
-      }
-
-      return { online, lastPcTime, nowSec, wolSent, shuttingDown };
-    }
-
-    async function waitForWakeOnline(startedAtMs) {
-      const token = ++wakeWaitToken;
-      const startedSec = Math.floor(startedAtMs / 1000) - 2;
-      const maxAttempts = Math.ceil(WAKE_POLL_TOTAL_MS / WAKE_POLL_INTERVAL_MS);
-      let wolNoted = false;
-      setRingProgress(0);
-
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        await sleep(WAKE_POLL_INTERVAL_MS);
-        if (token !== wakeWaitToken) return;
-
-        const elapsedSec = Math.round((Date.now() - startedAtMs) / 1000);
-        setRingProgress(attempt / maxAttempts);
-        setStatusButtonLabel(`Ожидание загрузки (${elapsedSec} сек)...`);
-
-        try {
-          const result = await fetchStatusOnce("30s", startedSec);
-          if (token !== wakeWaitToken) return;
-          if (result.wolSent && !wolNoted) {
-            wolNoted = true;
-            statusMeta.textContent = "ESP32 отправил Magic Packet — загрузка Windows...";
-          }
-          if (result.online) {
-            const totalSec = Math.max(1, Math.round((Date.now() - startedAtMs) / 1000));
-            setState("online", "В сети", `Запустился за ${totalSec} сек`);
-            addLog(`Ноутбук вышел в сеть за ${totalSec} сек`, "ok");
-            showToast(`Ноутбук в сети (${totalSec} сек)`);
-            setRingProgress(1);
-            setStatusButtonLabel("Проверить статус");
-            return;
-          }
-        } catch (err) {
-          if (token !== wakeWaitToken) return;
-          addLog(`Ошибка ожидания: ${formatFetchError(err)}`, "err");
-          if (err.status === 429) {
-            showToast("HTTP 429: лимит запросов ntfy.sh");
-            setRingProgress(1);
-            setStatusButtonLabel("Проверить статус");
-            return;
-          }
+      } else if (msg === "wol_sent" && isNewId) {
+        addLog("ESP32: отправлен Magic Packet (wol_sent)", "ok", t);
+        if (activeWakeStartedAtMs) {
+          statusMeta.textContent = "ESP32 отправил Magic Packet — загрузка Windows...";
         }
-      }
-
-      if (token === wakeWaitToken) {
-        setState("offline", "Выключен", "ПК не ответил за 60 сек. Нажмите «Проверить статус».");
-        addLog("Таймаут ожидания запуска ПК (60 сек)", "info");
-        setRingProgress(1);
-        setStatusButtonLabel("Проверить статус");
-      }
-    }
-
-    async function waitForShutdownDone(startedAtMs) {
-      const token = ++wakeWaitToken;
-      const startedSec = Math.floor(startedAtMs / 1000) - 2;
-      const maxAttempts = Math.ceil(SHUTDOWN_POLL_TOTAL_MS / SHUTDOWN_POLL_INTERVAL_MS);
-      setRingProgress(0.2);
-
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        await sleep(SHUTDOWN_POLL_INTERVAL_MS);
-        if (token !== wakeWaitToken) return;
-
-        setRingProgress(0.2 + (attempt / maxAttempts) * 0.8);
-        setStatusButtonLabel("Подтверждение выключения...");
-
-        try {
-          const result = await fetchStatusOnce("20s", startedSec);
-          if (token !== wakeWaitToken) return;
-          if (result.shuttingDown) {
-            statusMeta.textContent = "ПК принял команду — выключение (~3 сек)...";
-            await sleep(3500);
-            if (token !== wakeWaitToken) return;
-            const totalSec = Math.max(1, Math.round((Date.now() - startedAtMs) / 1000));
+      } else if (msg === "esp32_online" && isNewId) {
+        addLog("ESP32-C3 в сети (esp32_online)", "ok", t);
+      } else if (msg.startsWith("esp32_online |") && isNewId) {
+        addLog(msg.replace("esp32_online | ", "ESP32: "), "ok", t);
+      } else if (msg === "pc_shutting_down" && isNewId) {
+        addLog("ПК принял команду выключения", "info", t);
+        if (activeShutdownStartedAtMs || isOnline) {
+          const startMs = activeShutdownStartedAtMs || Date.now();
+          clearTimeout(shutdownTimeoutTimer);
+          shutdownTimeoutTimer = null;
+          activeShutdownStartedAtMs = 0;
+          statusMeta.textContent = "ПК принял команду — выключение (~3 сек)...";
+          setTimeout(() => {
+            const totalSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
             setState("offline", "Выключен", `Выключен за ${totalSec} сек`);
             addLog(`Ноутбук выключен (${totalSec} сек)`, "ok");
             showToast("Ноутбук выключен");
             setRingProgress(1);
             setStatusButtonLabel("Проверить статус");
-            return;
-          }
-        } catch (err) {
-          if (token !== wakeWaitToken) return;
-          addLog(`Ошибка подтверждения: ${formatFetchError(err)}`, "err");
-          break;
+          }, 3500);
         }
       }
+    }
 
-      if (token === wakeWaitToken) {
-        setState("offline", "Выключен", "Команда отправлена. Нажмите «Проверить статус» для проверки.");
-        setRingProgress(1);
-        setStatusButtonLabel("Проверить статус");
+    function connectStatusStream() {
+      if (sseReconnectTimer) {
+        clearTimeout(sseReconnectTimer);
+        sseReconnectTimer = null;
+      }
+      if (statusSource) {
+        try { statusSource.close(); } catch (_) {}
+        statusSource = null;
+      }
+      if (!isConfigured()) return;
+
+      const sseUrl = `${NTFY_BASE}/${encodeURIComponent(config.statusTopic)}/sse?since=1m`;
+      try {
+        const es = new EventSource(sseUrl);
+        statusSource = es;
+
+        es.onmessage = (ev) => {
+          if (!ev || !ev.data) return;
+          let obj;
+          try { obj = JSON.parse(ev.data); } catch (_) { return; }
+          handleStatusEvent(obj);
+        };
+
+        es.onerror = () => {
+          if (statusSource !== es) return;
+          try { es.close(); } catch (_) {}
+          statusSource = null;
+          const now = Date.now();
+          if (now - sseErrorLoggedAtMs > 10000) {
+            sseErrorLoggedAtMs = now;
+            addLog("SSE-поток статусов прерван — переподключение...", "err");
+          }
+          sseReconnectTimer = setTimeout(connectStatusStream, SSE_RECONNECT_MS);
+        };
+      } catch (err) {
+        addLog(`Ошибка запуска SSE: ${formatFetchError(err)}`, "err");
+        sseReconnectTimer = setTimeout(connectStatusStream, SSE_RECONNECT_MS);
       }
     }
 
@@ -1390,8 +1373,10 @@
         return;
       }
 
+      if (!statusSource) connectStatusStream();
+
       if (action === "wake" || action === "shutdown") {
-        cancelWakeWait();
+        clearPendingTimers();
         try {
           isBusy = true;
           setState(
@@ -1406,16 +1391,31 @@
           if (action === "wake") {
             addLog("Команда включения отправлена (ESP32)", "ok");
             statusMeta.textContent = "Ожидание Magic Packet от ESP32-C3...";
+            setStatusButtonLabel("Ожидание запуска (SSE)...");
             showToast("Сигнал включения отправлен");
-            isBusy = false;
-            waitForWakeOnline(startedAtMs);
+            activeWakeStartedAtMs = startedAtMs;
+            wakeTimeoutTimer = setTimeout(() => {
+              if (!activeWakeStartedAtMs) return;
+              activeWakeStartedAtMs = 0;
+              setState("offline", "Выключен", "ПК не ответил за 60 сек. Нажмите «Проверить статус».");
+              addLog("Таймаут ожидания запуска ПК (60 сек)", "info");
+              setRingProgress(1);
+              setStatusButtonLabel("Проверить статус");
+            }, WAKE_TIMEOUT_MS);
             return;
           } else {
             addLog("Команда выключения отправлена", "info");
             statusMeta.textContent = "Ожидание подтверждения от ПК...";
+            setStatusButtonLabel("Подтверждение выключения...");
             showToast("Команда выключения отправлена");
-            isBusy = false;
-            waitForShutdownDone(startedAtMs);
+            activeShutdownStartedAtMs = startedAtMs;
+            shutdownTimeoutTimer = setTimeout(() => {
+              if (!activeShutdownStartedAtMs) return;
+              activeShutdownStartedAtMs = 0;
+              setState("offline", "Выключен", "Команда отправлена. Нажмите «Проверить статус» для проверки.");
+              setRingProgress(1);
+              setStatusButtonLabel("Проверить статус");
+            }, SHUTDOWN_TIMEOUT_MS);
             return;
           }
         } catch (err) {
@@ -1429,52 +1429,35 @@
         return;
       }
 
-      // action === "status": fast adaptive ping + poll (0.5s, 0.8s, 1.2s, 1.5s)
-      cancelWakeWait();
+      // action === "status": real-time ping via CMD_TOPIC + wait 3.5s on SSE
+      clearPendingTimers();
       isChecking = true;
       refreshIcon.classList.add("spin");
       setStatusButtonLabel("Проверка статуса...");
-      setRingProgress(0.15);
+      setRingProgress(0.25);
+      pendingPingStartedAtMs = Date.now();
+      pendingPingSilent = silent;
 
-      const startedAtMs = Date.now();
-      const startedSec = Math.floor(startedAtMs / 1000) - 2;
+      pingTimeoutTimer = setTimeout(() => {
+        finishPingCheck(false);
+      }, PING_TIMEOUT_MS);
+
       try {
         await publishCommand(`ping:${config.secretKey}`);
         if (!silent) addLog("Отправлен запрос статуса (ping)", "info");
-
-        let found = null;
-        for (let i = 0; i < PING_CHECK_DELAYS_MS.length; i += 1) {
-          await sleep(PING_CHECK_DELAYS_MS[i]);
-          setRingProgress(0.15 + ((i + 1) / PING_CHECK_DELAYS_MS.length) * 0.85);
-          const result = await fetchStatusOnce("20s", startedSec);
-          if (result.online) {
-            found = result;
-            break;
-          }
-        }
-
-        const wasOnline = isOnline;
-        if (found) {
-          const rttSec = ((Date.now() - startedAtMs) / 1000).toFixed(1);
-          setState("online", "В сети", `Ответ за ${rttSec} сек`);
-          if (!wasOnline) addLog(`Ноутбук в сети (${rttSec} сек)`, "ok");
-        } else {
-          setState("offline", "Выключен", "Готов к запуску по Wake-on-LAN");
-          if (wasOnline) addLog("Ноутбук выключен", "info");
-        }
-        if (!silent) {
-          showToast(found ? "Ноутбук в сети" : "Ноутбук выключен");
-        }
+        setRingProgress(0.75);
       } catch (err) {
-        addLog(`Ошибка проверки: ${formatFetchError(err)}`, "err");
-        if (!silent || err.status === 429) {
-          showToast(err.status === 429 ? "HTTP 429: лимит запросов ntfy.sh" : "Нет связи с ntfy.sh");
-        }
-      } finally {
+        clearTimeout(pingTimeoutTimer);
+        pingTimeoutTimer = null;
+        pendingPingStartedAtMs = 0;
         isChecking = false;
         refreshIcon.classList.remove("spin");
         setRingProgress(1);
         setStatusButtonLabel("Проверить статус");
+        addLog(`Ошибка проверки: ${formatFetchError(err)}`, "err");
+        if (!silent || err.status === 429) {
+          showToast(err.status === 429 ? "HTTP 429: лимит запросов ntfy.sh" : "Нет связи с ntfy.sh");
+        }
       }
     }
 
@@ -1511,6 +1494,7 @@
       updateMode();
       addLog(isConfigured() ? "Каналы ntfy сохранены" : "Включён демо-режим", "ok");
       showToast("Настройки сохранены");
+      connectStatusStream();
       sendAction("status", true);
     });
 
@@ -1574,6 +1558,7 @@
     setStatusButtonLabel("Проверить статус");
     addLog(importedFromHash ? "Ключ и каналы подхвачены по ссылке" : "Интерфейс готов к работе", "ok");
     if (isConfigured()) {
+      connectStatusStream();
       sendAction("status", true);
     }
   </script>
